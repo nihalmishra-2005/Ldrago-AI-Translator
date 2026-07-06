@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ldrago — AI Language Translator</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --bg-a:#0f172a;
+    --bg-b:#1e1b4b;
+    --panel:rgba(255,255,255,0.03);
+    --panel-border:rgba(255,255,255,0.08);
+    --cyan:#22d3ee;
+    --violet:#8b5cf6;
+    --violet-2:#6d28d9;
+    --text-hi:#e7e9f7;
+    --text-lo:#8b90ad;
+  }
+
+  * { box-sizing: border-box; }
+
+  body{
+    margin:0;
+    min-height:100vh;
+    background: linear-gradient(135deg, var(--bg-a) 0%, var(--bg-b) 100%);
+    font-family: 'Inter', sans-serif;
+    color: var(--text-hi);
+    overflow-x:hidden;
+  }
+
+  .font-display{ font-family:'Space Grotesk', sans-serif; }
+  .font-mono{ font-family:'JetBrains Mono', monospace; }
+
+  /* Ambient background glow */
+  .ambient{
+    position:fixed; inset:0; z-index:0; pointer-events:none;
+    background:
+      radial-gradient(600px circle at 15% 20%, rgba(139,92,246,0.14), transparent 60%),
+      radial-gradient(500px circle at 85% 75%, rgba(34,211,238,0.10), transparent 60%);
+  }
+
+  .glass{
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--panel-border);
+  }
+
+  .glass:focus-within{
+    border-color: rgba(139,92,246,0.5);
+    box-shadow: 0 0 0 3px rgba(139,92,246,0.12);
+  }
+
+  textarea{
+    background: transparent;
+    color: var(--text-hi);
+    resize:none;
+    outline:none;
+  }
+  textarea::placeholder{ color: var(--text-lo); }
+
+  select{
+    background: rgba(255,255,255,0.04);
+    color: var(--text-hi);
+    border:1px solid var(--panel-border);
+  }
+  select option { background:#161433; color:#e7e9f7; }
+
+  /* Signature element: rotating conic gradient ring around the swap/translate button */
+  .swap-ring{
+    position:relative;
+    width:64px; height:64px;
+  }
+  .swap-ring::before{
+    content:"";
+    position:absolute; inset:-3px;
+    border-radius:9999px;
+    background: conic-gradient(from 0deg, var(--cyan), var(--violet), var(--cyan));
+    animation: spin 3.2s linear infinite;
+    opacity:0.85;
+  }
+  .swap-ring.idle::before{ animation-play-state: paused; opacity:0.45; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .swap-btn{
+    position:relative; z-index:1;
+    width:64px; height:64px;
+    border-radius:9999px;
+    background: radial-gradient(circle at 30% 30%, #1c1a3d, #100e26);
+    display:flex; align-items:center; justify-content:center;
+    transition: transform .15s ease, box-shadow .2s ease;
+    cursor:pointer;
+  }
+  .swap-btn:hover{ transform: scale(1.06); box-shadow: 0 0 24px rgba(139,92,246,0.45); }
+  .swap-btn:active{ transform: scale(0.96); }
+
+  .translate-btn{
+    background: linear-gradient(90deg, var(--violet-2), var(--violet), var(--cyan));
+    background-size: 200% 100%;
+    background-position: 0% 0%;
+    transition: background-position .5s ease, box-shadow .25s ease, transform .1s ease;
+    box-shadow: 0 0 0 rgba(139,92,246,0);
+  }
+  .translate-btn:hover{
+    background-position: 100% 0%;
+    box-shadow: 0 0 30px rgba(139,92,246,0.45), 0 0 60px rgba(34,211,238,0.15);
+  }
+  .translate-btn:active{ transform: scale(0.98); }
+  .translate-btn:disabled{ opacity:0.6; cursor:not-allowed; box-shadow:none; }
+
+  .icon-btn{
+    color: var(--text-lo);
+    transition: color .15s ease, transform .15s ease;
+  }
+  .icon-btn:hover{ color: var(--cyan); transform: translateY(-1px); }
+
+  .spinner{
+    width:18px; height:18px;
+    border:2px solid rgba(255,255,255,0.25);
+    border-top-color:#fff;
+    border-radius:50%;
+    animation: spin 0.7s linear infinite;
+  }
+
+  .toast{
+    position:fixed; bottom:24px; left:50%; transform:translateX(-50%) translateY(20px);
+    opacity:0; pointer-events:none;
+    transition: opacity .25s ease, transform .25s ease;
+    z-index:50;
+  }
+  .toast.show{ opacity:1; transform:translateX(-50%) translateY(0); pointer-events:auto; }
+
+  .char-count.warn{ color:#fb923c; }
+  .char-count.over{ color:#f87171; }
+
+  @media (prefers-reduced-motion: reduce){
+    .swap-ring::before, .spinner { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="ambient"></div>
+
+<div class="relative z-10 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="px-6 md:px-10 pt-8 pb-4 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl flex items-center justify-center glass">
+        <i class="fa-solid fa-dragon text-[var(--cyan)]"></i>
+      </div>
+      <div>
+        <h1 class="font-display text-xl md:text-2xl font-semibold tracking-tight">Ldrago</h1>
+        <p class="text-xs font-mono text-[var(--text-lo)] -mt-0.5">AI Language Translation System</p>
+      </div>
+    </div>
+    <div class="hidden sm:flex items-center gap-2 text-xs font-mono text-[var(--text-lo)]">
+      <span id="statusDot" class="w-2 h-2 rounded-full bg-[var(--text-lo)]"></span>
+      <span id="statusLabel">checking engine…</span>
+    </div>
+  </header>
+
+  <!-- Main -->
+  <main class="flex-1 flex items-center justify-center px-4 md:px-10 pb-10">
+    <div class="w-full max-w-6xl">
+
+      <div class="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-4 lg:gap-3 items-stretch">
+
+        <!-- Input pane -->
+        <section class="glass rounded-2xl p-5 flex flex-col min-h-[340px]">
+          <div class="flex items-center justify-between mb-3">
+            <select id="sourceLang" class="rounded-lg px-3 py-2 text-sm font-medium"></select>
+            <span class="text-xs font-mono text-[var(--text-lo)]">INPUT</span>
+          </div>
+          <textarea id="inputText" maxlength="5000" placeholder="Type or paste text to translate…"
+            class="flex-1 w-full text-base leading-relaxed"></textarea>
+          <div class="flex items-center justify-between mt-3 pt-3 border-t border-[var(--panel-border)]">
+            <span id="charCount" class="char-count text-xs font-mono text-[var(--text-lo)]">0 / 5000</span>
+            <button id="clearBtn" class="icon-btn text-xs flex items-center gap-1">
+              <i class="fa-solid fa-eraser"></i> Clear
+            </button>
+          </div>
+        </section>
+
+        <!-- Center controls -->
+        <div class="flex lg:flex-col items-center justify-center gap-4 py-2">
+          <div id="swapRing" class="swap-ring idle">
+            <button id="swapBtn" class="swap-btn" title="Swap languages">
+              <i class="fa-solid fa-right-left text-[var(--cyan)]"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Output pane -->
+        <section class="glass rounded-2xl p-5 flex flex-col min-h-[340px]">
+          <div class="flex items-center justify-between mb-3">
+            <select id="targetLang" class="rounded-lg px-3 py-2 text-sm font-medium"></select>
+            <span class="text-xs font-mono text-[var(--text-lo)]">OUTPUT</span>
+          </div>
+          <div id="outputText" class="flex-1 w-full text-base leading-relaxed text-[var(--text-hi)] whitespace-pre-wrap"></div>
+          <div class="flex items-center justify-between mt-3 pt-3 border-t border-[var(--panel-border)]">
+            <span id="latency" class="text-xs font-mono text-[var(--text-lo)]">&nbsp;</span>
+            <div class="flex items-center gap-4">
+              <button id="speakBtn" class="icon-btn text-xs flex items-center gap-1" title="Speak output">
+                <i class="fa-solid fa-volume-high"></i> Speak
+              </button>
+              <button id="copyBtn" class="icon-btn text-xs flex items-center gap-1" title="Copy to clipboard">
+                <i class="fa-regular fa-copy"></i> Copy
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Translate action -->
+      <div class="flex justify-center mt-6">
+        <button id="translateBtn"
+          class="translate-btn text-white font-display font-semibold text-sm md:text-base tracking-wide rounded-full px-10 py-3.5 flex items-center gap-3">
+          <span id="translateLabel">Translate</span>
+          <span id="translateSpinner" class="spinner hidden"></span>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <footer class="text-center text-xs font-mono text-[var(--text-lo)] pb-6">
+    Powered by facebook/m2m100_418M · FastAPI backend
+  </footer>
+</div>
+
+<div id="toast" class="toast glass rounded-xl px-4 py-3 text-sm"></div>
+
+<script>
+const API_BASE = "http://127.0.0.1:8000";
+
+const LANGUAGES = {
+  en: "English", hi: "Hindi", es: "Spanish", fr: "French", de: "German",
+  zh: "Chinese", ja: "Japanese", ru: "Russian", ar: "Arabic", pt: "Portuguese",
+  it: "Italian", ko: "Korean", bn: "Bengali", ur: "Urdu", ta: "Tamil",
+  te: "Telugu", mr: "Marathi", gu: "Gujarati", pa: "Punjabi", nl: "Dutch"
+};
+
+const sourceLang = document.getElementById("sourceLang");
+const targetLang = document.getElementById("targetLang");
+const inputText = document.getElementById("inputText");
+const outputText = document.getElementById("outputText");
+const charCount = document.getElementById("charCount");
+const translateBtn = document.getElementById("translateBtn");
+const translateLabel = document.getElementById("translateLabel");
+const translateSpinner = document.getElementById("translateSpinner");
+const swapBtn = document.getElementById("swapBtn");
+const swapRing = document.getElementById("swapRing");
+const clearBtn = document.getElementById("clearBtn");
+const copyBtn = document.getElementById("copyBtn");
+const speakBtn = document.getElementById("speakBtn");
+const latency = document.getElementById("latency");
+const toast = document.getElementById("toast");
+const statusDot = document.getElementById("statusDot");
+const statusLabel = document.getElementById("statusLabel");
+
+function populateLangSelect(select, selected){
+  Object.entries(LANGUAGES).forEach(([code, name]) => {
+    const opt = document.createElement("option");
+    opt.value = code;
+    opt.textContent = `${name} (${code})`;
+    if (code === selected) opt.selected = true;
+    select.appendChild(opt);
+  });
+}
+populateLangSelect(sourceLang, "en");
+populateLangSelect(targetLang, "hi");
+
+function showToast(message, isError=false){
+  toast.textContent = message;
+  toast.style.borderColor = isError ? "rgba(248,113,113,0.4)" : "rgba(34,211,238,0.35)";
+  toast.classList.add("show");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => toast.classList.remove("show"), 3200);
+}
+
+function updateCharCount(){
+  const len = inputText.value.length;
+  charCount.textContent = `${len} / 5000`;
+  charCount.classList.toggle("warn", len > 4000 && len <= 5000);
+}
+inputText.addEventListener("input", updateCharCount);
+
+clearBtn.addEventListener("click", () => {
+  inputText.value = "";
+  outputText.textContent = "";
+  latency.textContent = "\u00A0";
+  updateCharCount();
+  inputText.focus();
+});
+
+swapBtn.addEventListener("click", () => {
+  const s = sourceLang.value, t = targetLang.value;
+  sourceLang.value = t;
+  targetLang.value = s;
+  if (outputText.textContent.trim()){
+    inputText.value = outputText.textContent;
+    outputText.textContent = "";
+    updateCharCount();
+  }
+});
+
+copyBtn.addEventListener("click", async () => {
+  const text = outputText.textContent.trim();
+  if (!text){ showToast("Nothing to copy yet.", true); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("Copied to clipboard.");
+  } catch (e) {
+    showToast("Could not copy — try selecting manually.", true);
+  }
+});
+
+speakBtn.addEventListener("click", () => {
+  const text = outputText.textContent.trim();
+  if (!text){ showToast("Nothing to speak yet.", true); return; }
+  if (!("speechSynthesis" in window)){ showToast("Speech synthesis not supported here.", true); return; }
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = targetLang.value;
+  window.speechSynthesis.speak(utter);
+});
+
+function setLoading(isLoading){
+  translateBtn.disabled = isLoading;
+  translateLabel.textContent = isLoading ? "Translating" : "Translate";
+  translateSpinner.classList.toggle("hidden", !isLoading);
+  swapRing.classList.toggle("idle", !isLoading);
+}
+
+async function translate(){
+  const text = inputText.value.trim();
+  if (!text){ showToast("Type something to translate first.", true); return; }
+  if (sourceLang.value === targetLang.value){
+    outputText.textContent = text;
+    showToast("Source and target are the same language.");
+    return;
+  }
+
+  setLoading(true);
+  outputText.textContent = "";
+  latency.textContent = "\u00A0";
+
+  try {
+    const res = await fetch(`${API_BASE}/api/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        source_lang: sourceLang.value,
+        target_lang: targetLang.value
+      })
+    });
+
+    const data = await res.json();
+
+    if (!res.ok){
+      const message = data?.detail
+        ? (Array.isArray(data.detail) ? data.detail.map(d => d.msg).join(", ") : data.detail)
+        : "Translation failed.";
+      throw new Error(message);
+    }
+
+    outputText.textContent = data.translated_text;
+    latency.textContent = `${data.processing_time_ms} ms`;
+  } catch (err) {
+    showToast(err.message || "Could not reach the Ldrago backend.", true);
+    outputText.textContent = "";
+  } finally {
+    setLoading(false);
+  }
+}
+
+translateBtn.addEventListener("click", translate);
+inputText.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") translate();
+});
+
+async function checkHealth(){
+  try {
+    const res = await fetch(`${API_BASE}/api/health`);
+    const data = await res.json();
+    if (res.ok && data.model_loaded){
+      statusDot.style.background = "#34d399";
+      statusLabel.textContent = `engine online (${data.device})`;
+    } else {
+      statusDot.style.background = "#fb923c";
+      statusLabel.textContent = "engine loading…";
+    }
+  } catch {
+    statusDot.style.background = "#f87171";
+    statusLabel.textContent = "backend unreachable";
+  }
+}
+checkHealth();
+setInterval(checkHealth, 15000);
+updateCharCount();
+</script>
+</body>
+</html>
